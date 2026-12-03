@@ -243,9 +243,9 @@ if($UseContainer) then
   if($#sif == 0) then
     echo "ERROR: sif not passed or PETSURFER_SIF env var not defined"
     echo "You can get it using one of these methods"
-    echo "apptainer pull ~/containers/petsurfer-bids-0.1.3.sif docker://freesurfer/petsurfer-bids:0.1.3"
-    echo "docker pull freesurfer/petsurfer-bids:0.2.3"
-    echo "singularity pull petsurfer-bids-0.2.1.sif docker://freesurfer/petsurfer-bids:0.2.3"
+    echo "apptainer pull ~/containers/petsurfer-bids-0.3.3.sif docker://freesurfer/petsurfer-bids:0.3.3"
+    echo "docker pull freesurfer/petsurfer-bids:0.3.3"
+    echo "singularity pull petsurfer-bids-0.3.3.sif docker://freesurfer/petsurfer-bids:0.3.3"
     exit 1;
   endif
 
