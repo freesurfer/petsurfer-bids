@@ -101,3 +101,96 @@ def test_generation_failure_is_a_warning(setup, monkeypatch, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="petsurfer_km"):
         assert _link(output_dir, temps) == ""
     assert "Could not generate freebrowse surface viewer for MA1 VT" in caplog.text
+
+
+# --- ROI table ------------------------------------------------------------------
+
+from petsurfer_km.steps.participant.step06_report import _build_roi_table_html
+
+
+def _cells(html: str, tag: str) -> list[list[str]]:
+    """Split the table HTML into per-row lists of ``<th>``/``<td>`` cell texts."""
+    rows = []
+    for row in html.split("<tr>")[1:]:
+        cells = [c.split(f"</{tag}>")[0] for c in row.split(f"<{tag}>")[1:]]
+        if cells:
+            rows.append(cells)
+    return rows
+
+
+def _mrtm_roi_dir(tmp_path: Path, method: str) -> Path:
+    r1 = "R1 " if method == "mrtm1" else ""
+    r1_val = "0.671 " if method == "mrtm1" else ""
+    (tmp_path / "gamma.table.dat").write_text(
+        f"frame_start {r1}k2 k2a k2-k2a\n"
+        f"Left-Putamen {r1_val}0.030 0.023 0.053\n"
+        f"Right-Putamen {r1_val}0.040 0.020 0.060\n"
+    )
+    (tmp_path / "bp.dat").write_text("Right-Putamen 1.00000\nLeft-Putamen 0.30435\n")
+    return tmp_path / "gamma.table.dat"
+
+
+def test_roi_table_mrtm1_has_bpnd_and_fixed_difference(tmp_path: Path) -> None:
+    """MRTM1: BPND from bp.dat (by ROI name), R1 present, k2-k2a recomputed."""
+    html = _build_roi_table_html(_mrtm_roi_dir(tmp_path, "mrtm1"), "mrtm1")
+    assert _cells(html, "th") == [["Region", "BPND", "R1", "k2", "k2a", "k2-k2a"]]
+    assert _cells(html, "td") == [
+        ["Left-Putamen", "0.30435", "0.671", "0.030", "0.023", "0.007"],
+        ["Right-Putamen", "1.00000", "0.671", "0.040", "0.020", "0.020"],
+    ]
+
+
+def test_roi_table_mrtm2_has_bpnd(tmp_path: Path) -> None:
+    """MRTM2: BPND from bp.dat, k2-k2a passed through unchanged."""
+    html = _build_roi_table_html(_mrtm_roi_dir(tmp_path, "mrtm2"), "mrtm2")
+    assert _cells(html, "th") == [["Region", "BPND", "k2", "k2a", "k2-k2a"]]
+    assert _cells(html, "td")[0] == ["Left-Putamen", "0.30435", "0.030", "0.023", "0.053"]
+
+
+@pytest.mark.parametrize(
+    "method,filename,label",
+    [("logan", "vt.dat", "VT"), ("ma1", "vt.dat", "VT"), ("patlak", "Ki.dat", "Ki"), ("suvr", "suvr.dat", "SUVR")],
+)
+def test_roi_table_single_measure_methods(tmp_path: Path, method: str, filename: str, label: str) -> None:
+    """Non-MRTM tables keep their two columns (region, measure)."""
+    src = tmp_path / filename
+    src.write_text("# comment\nLeft-Putamen 1.23\nRight-Putamen 1.24\n")
+    html = _build_roi_table_html(src, method)
+    assert _cells(html, "th") == [["Region", label]]
+    assert _cells(html, "td") == [["Left-Putamen", "1.23"], ["Right-Putamen", "1.24"]]
+
+
+def test_roi_table_matches_kinpar_tsv(tmp_path: Path) -> None:
+    """The report table shows exactly the rows written to the _kinpar.tsv."""
+    from petsurfer_km.steps.participant.step05_bidsify import _convert_dat_to_tsv
+
+    src = _mrtm_roi_dir(tmp_path, "mrtm1")
+    dest = tmp_path / "out.tsv"
+    _convert_dat_to_tsv(src, dest, "mrtm1")
+    tsv_rows = [line.split("\t") for line in dest.read_text().splitlines()]
+    html = _build_roi_table_html(src, "mrtm1")
+    assert _cells(html, "th")[0][1:] == tsv_rows[0][1:]
+    assert _cells(html, "td") == tsv_rows[1:]
+
+
+def test_roi_table_missing_or_empty_source(tmp_path: Path) -> None:
+    assert "unavailable" in _build_roi_table_html(tmp_path / "missing.dat", "logan")
+    empty = tmp_path / "vt.dat"
+    empty.write_text("# only a comment\n")
+    assert "empty" in _build_roi_table_html(empty, "logan")
+
+
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("mrtm1", "MRTM1"),
+        ("mrtm2", "MRTM2"),
+        ("logan", "Logan &mdash; VT"),
+        ("ma1", "MA1 &mdash; VT"),
+        ("patlak", "Patlak &mdash; Ki"),
+        ("suvr", "SUVR"),
+    ],
+)
+def test_roi_heading(method: str, expected: str) -> None:
+    """Multi-parameter (MRTM) tables and SUVR are headed by the model name alone."""
+    assert step06._roi_heading(method) == expected
