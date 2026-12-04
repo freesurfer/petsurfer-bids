@@ -31,6 +31,7 @@ from petsurfer_km.methods import (
     HEMI_BIDS,
     MAP_FILES,
     MRTM1_K2_MINUS_K2A_QUIRK,
+    ROI_TSV_HEADERS,
     fix_k2_minus_k2a,
 )
 from petsurfer_km.report_helpers import (
@@ -224,9 +225,14 @@ def run_report(
             roi_path = temps[roi_key] / roi_file
             if roi_path.exists():
                 table_html = _build_roi_table_html(roi_path, meas, method)
+                # Only name the measure when the table reports it (the MRTM
+                # tables list R1/k2/k2a, not BPND)
+                heading = model
+                if meas in ROI_TSV_HEADERS.get(method, ()):
+                    heading = f"{model} &mdash; {meas}"
                 roi_sections.append(
                     f'<div class="mb-4">\n'
-                    f'<h4>{model} &mdash; {meas}</h4>\n'
+                    f'<h4>{heading}</h4>\n'
                     f'{table_html}\n'
                     f'</div>'
                 )
