@@ -43,15 +43,17 @@ GLMFIT_FLAG = {
 HEMI_BIDS = {"lh": "L", "rh": "R"}
 
 # Per-method header row for the ROI _kinpar.tsv (issue #2).
-# First column is the ROI label; remaining columns are the parameters
-# reported in the FreeSurfer .dat table for that method.
+# First column is the ROI label; the second is the method's primary measure
+# (MEAS_LABELS); remaining columns are the other parameters reported in the
+# FreeSurfer .dat table for that method.
 ROI_TSV_HEADERS: dict[str, tuple[str, ...]] = {
     "suvr":      ("ROI", "SUVR"),
     # mri_glmfit --mrtm1 reports four contrasts (R1 first); --mrtm2 does not save R1.
+    # BPND is not in gamma.table.dat; it is merged in from bp.dat (ROI_BP_FILES).
     # NOTE: mri_glmfit's MRTM1 "k2-k2a" column actually holds k2+k2a (see
     # MRTM1_K2_MINUS_K2A_QUIRK below); it is recomputed at the BIDSify step.
-    "mrtm1":     ("ROI", "R1", "k2", "k2a", "k2-k2a"),
-    "mrtm2":    ("ROI", "k2", "k2a", "k2-k2a"),
+    "mrtm1":     ("ROI", "BPND", "R1", "k2", "k2a", "k2-k2a"),
+    "mrtm2":     ("ROI", "BPND", "k2", "k2a", "k2-k2a"),
     "logan":     ("ROI", "VT"),
     "ma1":       ("ROI", "VT"),
     "patlak":    ("ROI", "Ki"),
@@ -94,4 +96,12 @@ MAP_FILES: dict[str, tuple[str | None, str | None]] = {
     "logan": ("vt.nii.gz", "vt.dat"),
     "ma1": ("vt.nii.gz", "vt.dat"),
     "patlak": ("Ki.nii.gz", "Ki.dat"),
+}
+
+# Per-ROI binding potential table (ROI name, BP = k2/k2a - 1) that mri_glmfit
+# writes next to gamma.table.dat for the MRTM methods.  Merged into the ROI
+# table as the BPND column (see petsurfer_km.roi_table.read_roi_table).
+ROI_BP_FILES: dict[str, str] = {
+    "mrtm1": "bp.dat",
+    "mrtm2": "bp.dat",
 }
