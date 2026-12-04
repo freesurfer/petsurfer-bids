@@ -32,6 +32,7 @@ from petsurfer_km.methods import (
     MAP_FILES,
     ROI_TSV_HEADERS,
 )
+from petsurfer_km.regions import collapse_region_shortcuts
 from petsurfer_km.roi_table import read_roi_table
 from petsurfer_km.report_helpers import (
     ensure_sourcedata,
@@ -443,7 +444,7 @@ def _build_summary_html(
 
     # High-binding region (MRTM2)
     if "mrtm2" in methods_run:
-        _row("High-binding region(s)", ", ".join(args.mrtm2_hb))
+        _row("High-binding region(s)", ", ".join(collapse_region_shortcuts(args.mrtm2_hb)))
         if "k2prime" in temps:
             try:
                 with open(temps["k2prime"]) as f:
