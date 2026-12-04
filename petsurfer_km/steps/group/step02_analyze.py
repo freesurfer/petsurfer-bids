@@ -95,24 +95,45 @@ _NON_ROI_LABELS = {"roi", "frame_start", "frame_end", "frame"}
 _MAX_LISTED_SUBJECTS = 10
 
 
-def _read_roi_dict(tsvfile: str) -> dict[str, str]:
+def _read_roi_dict(tsvfile: str, value_column: str | None = None) -> dict[str, str]:
     """Read one per-subject ROI TSV/CSV file into ``{roi_name: value}``.
 
     Skips header/non-ROI label rows (``roi``, ``frame_start``, ``frame_end``,
     ``frame``; see issue #28).
+
+    If *value_column* is given and the file has a header row (first cell
+    ``ROI``), the value is taken from the column with that name, so the group
+    analysis runs on the intended measure (e.g. ``BPND`` for MRTM1/MRTM2, whose
+    tables also hold R1/k2/k2a).  A header row without that column raises
+    ``RuntimeError``: MRTM tables written before BPND was added would otherwise
+    be analyzed on their first rate-constant column.  Without *value_column*,
+    or for a file with no header row, the second column is used.
     """
     _, file_extension = os.path.splitext(tsvfile)
     delimiter = "," if file_extension == ".csv" else "\t"
     roi_dict: dict[str, str] = {}
+    col = 1
     with open(tsvfile, "r") as fp:
         tsv = csv.reader(fp, delimiter=delimiter, quotechar='"')
         for row in tsv:
             if not row:
                 continue
-            if row[0].strip().lower() in _NON_ROI_LABELS:
+            label = row[0].strip().lower()
+            if label == "roi" and value_column is not None:
+                columns = [c.strip() for c in row]
+                if value_column not in columns[1:]:
+                    raise RuntimeError(
+                        f"No '{value_column}' column in {tsvfile} "
+                        f"(columns: {', '.join(columns)}). This participant-level "
+                        f"output was probably created by an older version of "
+                        f"petsurfer-km; re-run the participant-level analysis."
+                    )
+                col = columns.index(value_column, 1)
+                continue
+            if label in _NON_ROI_LABELS:
                 # skip header row (issue #2) and non-ROI labels (issue #28)
                 continue
-            roi_dict[row[0]] = row[1]
+            roi_dict[row[0]] = row[col]
     return roi_dict
 
 
@@ -121,11 +142,15 @@ def tsv2glmfit(
     outtable: str,
     participant_ids: list[str] | None = None,
     paired: bool = False,
+    value_column: str | None = None,
 ) -> None:
     """Merge per-subject ROI TSV files into an aligned table for mri_glmfit.
 
     The TSV file for each subject is assumed to have (at least) two columns:
     the first column is the ROI name and the second is the value of interest.
+    If *value_column* is passed, the value of interest is instead the column
+    with that name in the file's header row (see ``_read_roi_dict``); a file
+    whose header lacks that column raises ``RuntimeError``.
     If *participant_ids* is passed, the subject name is placed as the first
     column.
 
@@ -181,8 +206,8 @@ def tsv2glmfit(
 
     if paired:
         for k, subj_id in enumerate(participant_ids):
-            d1 = _read_roi_dict(tsvlist[2 * k])
-            d2 = _read_roi_dict(tsvlist[2 * k + 1])
+            d1 = _read_roi_dict(tsvlist[2 * k], value_column)
+            d2 = _read_roi_dict(tsvlist[2 * k + 1], value_column)
             diff_dict: dict[str, str] = {}
             for roi, val1 in d1.items():
                 if roi not in d2:
@@ -201,7 +226,7 @@ def tsv2glmfit(
     else:
         for k, tsvfile in enumerate(tsvlist):
             subj_id = participant_ids[k] if participant_ids is not None else f"s{k}"
-            roi_dict = _read_roi_dict(tsvfile)
+            roi_dict = _read_roi_dict(tsvfile, value_column)
             for roi in roi_dict:
                 if roi not in seen_rois:
                     seen_rois.add(roi)
@@ -349,7 +374,11 @@ def run_group_analyze(
             if command_history is not None:
                 command_history.append((result.command, f"Concatenate {space} stack"))
         else:
-            tsv2glmfit(flist, str(params.stack), subjects, paired=context.paired)
+            # Analyze the method's primary measure (same as the map spaces)
+            tsv2glmfit(
+                flist, str(params.stack), subjects,
+                paired=context.paired, value_column=context.meas,
+            )
 
         # 5. Run GLM
         glmdir = workdir / f"glm.{space}"
