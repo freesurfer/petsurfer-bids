@@ -7,6 +7,7 @@ from pathlib import Path
 
 from petsurfer_km import __version__
 from petsurfer_km.methods import KM_METHOD_ORDER
+from petsurfer_km.regions import expand_region_shortcuts
 
 
 def existing_path(value: str) -> Path:
@@ -53,6 +54,11 @@ def non_negative_int(value: str) -> int:
 def comma_separated_list(value: str) -> list[str]:
     """Parse comma-separated string into list."""
     return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def region_list(value: str) -> list[str]:
+    """Parse a comma-separated region list, expanding shortcuts such as ``ctx``."""
+    return expand_region_shortcuts(comma_separated_list(value))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -161,12 +167,13 @@ Examples:
     )
     km_group.add_argument(
         "--mrtm2-hb",
-        type=comma_separated_list,
+        type=region_list,
         default=["Left-Putamen", "Right-Putamen"],
         metavar="REGIONS",
         help=(
             "Comma-separated list of high-binding regions for MRTM2. "
-            "Default: Left-Putamen,Right-Putamen"
+            "The shortcut 'ctx' stands for all of cortex (every ctx-lh-* and "
+            "ctx-rh-* region). Default: Left-Putamen,Right-Putamen"
         ),
     )
 

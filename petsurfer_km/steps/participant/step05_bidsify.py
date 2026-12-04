@@ -20,7 +20,8 @@ from pathlib import Path
 from petsurfer_km import __version__
 from petsurfer_km.gifti import FUNC_GII_EXT, nifti_to_func_gii, surface_sidecar_fields
 from petsurfer_km.inputs import InputGroup
-from petsurfer_km.methods import MAP_FILES, MODEL_LABELS, MEAS_LABELS, HEMI_BIDS, ROI_TSV_HEADERS
+from petsurfer_km.methods import MAP_FILES, MODEL_LABELS, MEAS_LABELS, HEMI_BIDS, ROI_BP_FILES
+from petsurfer_km.roi_table import read_roi_table
 
 logger = logging.getLogger("petsurfer_km")
 
@@ -121,6 +122,10 @@ def run_bidsify(
             if dst_tsv.exists():  # no orphan sidecar when the table is missing
                 if file_mappings is not None:
                     _record_mapping(file_mappings, src_dat, dst_tsv, workdir, subject_outdir)
+                    # MRTM: the BPND column comes from bp.dat next to the gamma table
+                    src_bp = src_dat.parent / ROI_BP_FILES.get(method, "")
+                    if method in ROI_BP_FILES and src_bp.exists():
+                        _record_mapping(file_mappings, src_bp, dst_tsv, workdir, subject_outdir)
                 _write_json(output_pet_dir / f"{name}.json", {
                     **sidecar,
                     "Description": f"ROI-level {meas} kinetic parameters from {model}",
@@ -291,29 +296,20 @@ def _record_mapping(
 def _convert_dat_to_tsv(src: Path, dest: Path, method: str) -> None:
     """Convert a FreeSurfer ``.dat`` table to a BIDS-compliant TSV.
 
-    Writes the per-method header row (``ROI`` plus parameter columns), normalizes
-    whitespace to tab separation, and drops comment lines (starting with ``#``),
-    blank lines, and any pre-existing FreeSurfer header row (``frame_start``/``Frame``)
-    from the ``.dat`` source.
+    Writes the per-method header row (``ROI`` plus parameter columns) followed by
+    the tab-separated rows from ``read_roi_table``, which drops comments, blank
+    lines and the FreeSurfer header row, merges in ``BPND`` from ``bp.dat`` for
+    the MRTM methods, and recomputes MRTM1's ``k2-k2a`` column.
     """
     if not src.exists():
         logger.warning(f"Expected output not found, skipping: {src}")
         return
 
-    header = ROI_TSV_HEADERS[method]  # KeyError here is a real logic error (caller guards suvr)
-
-    with open(src) as f:
-        lines = f.readlines()
+    header, rows = read_roi_table(src, method)
 
     with open(dest, "w") as f:
         f.write("\t".join(header) + "\n")
-        for line in lines:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            fields = stripped.split()
-            if fields[0] in ("frame_start", "Frame"):
-                continue  # drop FreeSurfer source header (gamma.table.dat)
+        for fields in rows:
             f.write("\t".join(fields) + "\n")
 
     logger.info(f"  {dest.name}")

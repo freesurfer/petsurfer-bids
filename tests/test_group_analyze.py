@@ -371,6 +371,130 @@ class TestPairedDiff:
         assert not os.path.exists(out)
 
 
+class TestValueColumn:
+    """The ROI value is selected by header name (the method's primary measure).
+
+    MRTM1/MRTM2 tables hold several parameters; the group analysis must run on
+    BPND (like the map spaces), not on whichever column happens to be second.
+    """
+
+    MRTM1 = (
+        "ROI\tBPND\tR1\tk2\tk2a\tk2-k2a\n"
+        "r1\t{bp1}\t0.9\t0.05\t0.04\t0.01\n"
+        "r2\t{bp2}\t0.8\t0.06\t0.03\t0.03\n"
+    )
+
+    def _write(self, tmp_path, name, text):
+        p = tmp_path / name
+        p.write_text(text)
+        return str(p)
+
+    def test_column_selected_by_name(self, tmp_path):
+        a = self._write(tmp_path, "a.tsv", self.MRTM1.format(bp1="0.25", bp2="1.0"))
+        b = self._write(tmp_path, "b.tsv", self.MRTM1.format(bp1="0.35", bp2="1.5"))
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([a, b], out, ["A", "B"], value_column="BPND")
+        assert _read_table(out) == [
+            ["Subject", "r1", "r2"],
+            ["A", "0.25", "1.0"],
+            ["B", "0.35", "1.5"],
+        ]
+
+    def test_column_selected_by_name_not_position(self, tmp_path):
+        """The named column is used even when it is not the second column."""
+        text = "ROI\tk2\tk2a\tBPND\nr1\t0.05\t0.04\t0.25\n"
+        a = self._write(tmp_path, "a.tsv", text)
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([a], out, ["A"], value_column="BPND")
+        assert _read_table(out) == [["Subject", "r1"], ["A", "0.25"]]
+
+    def test_single_measure_method_unchanged(self, tmp_path):
+        a = self._write(tmp_path, "a.tsv", "ROI\tVT\nr1\t1.5\nr2\t2.5\n")
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([a], out, ["A"], value_column="VT")
+        assert _read_table(out) == [["Subject", "r1", "r2"], ["A", "1.5", "2.5"]]
+
+    @pytest.mark.parametrize(
+        "old_header",
+        ["ROI\tk2\tk2a\tk2-k2a\n", "ROI\tR1\tk2\tk2a\tk2-k2a\n"],
+    )
+    def test_header_without_measure_raises(self, tmp_path, old_header):
+        """MRTM tables written before BPND was added must not be analyzed as BPND."""
+        a = self._write(tmp_path, "a.tsv", old_header + "r1\t0.05\t0.04\t0.01\n")
+        out = tmp_path / "merged.csv"
+        with pytest.raises(RuntimeError) as exc:
+            tsv2glmfit([a], str(out), ["A"], value_column="BPND")
+        msg = str(exc.value)
+        assert "No 'BPND' column" in msg and "a.tsv" in msg
+        assert "re-run the participant-level analysis" in msg
+        assert not out.exists()
+
+    def test_headerless_file_falls_back_to_second_column(self, tmp_path):
+        a = self._write(tmp_path, "a.tsv", "r1\t1.5\t9.9\nr2\t2.5\t9.9\n")
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([a], out, ["A"], value_column="BPND")
+        assert _read_table(out) == [["Subject", "r1", "r2"], ["A", "1.5", "2.5"]]
+
+    def test_no_value_column_uses_second_column(self, tmp_path):
+        """Without value_column the header is skipped and column 2 is used (old contract)."""
+        a = self._write(tmp_path, "a.tsv", "ROI\tk2\tk2a\nr1\t0.05\t0.04\n")
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([a], out, ["A"])
+        assert _read_table(out) == [["Subject", "r1"], ["A", "0.05"]]
+
+    def test_na_measure_drops_roi_with_warning(self, tmp_path, caplog):
+        """An ROI whose BPND is n/a for a subject is excluded, not fatal."""
+        import logging
+
+        caplog.set_level(logging.WARNING, logger="petsurfer_km")
+        a = self._write(tmp_path, "a.tsv", self.MRTM1.format(bp1="0.25", bp2="n/a"))
+        b = self._write(tmp_path, "b.tsv", self.MRTM1.format(bp1="0.35", bp2="1.5"))
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([a, b], out, ["A", "B"], value_column="BPND")
+        assert _read_table(out) == [["Subject", "r1"], ["A", "0.25"], ["B", "0.35"]]
+        assert any("r2" in rec.message and "non-numeric" in rec.message for rec in caplog.records)
+
+    def test_paired_difference_is_on_measure(self, tmp_path):
+        s1 = self._write(tmp_path, "s1.tsv", self.MRTM1.format(bp1="1.0", bp2="2.0"))
+        s2 = self._write(tmp_path, "s2.tsv", self.MRTM1.format(bp1="0.6", bp2="2.5"))
+        out = str(tmp_path / "merged.csv")
+        tsv2glmfit([s1, s2], out, ["A"], paired=True, value_column="BPND")
+        rows = _read_table(out)
+        assert rows[0] == ["Subject", "r1", "r2"]
+        assert pytest.approx(float(rows[1][1])) == 1.0 - 0.6
+        assert pytest.approx(float(rows[1][2])) == 2.0 - 2.5
+
+    def test_run_group_analyze_passes_measure_for_roi_space(self, tmp_path, monkeypatch):
+        """run_group_analyze asks tsv2glmfit for the context's measure column."""
+        from types import SimpleNamespace
+
+        import petsurfer_km.steps.group.step02_analyze as step02
+
+        calls = []
+        monkeypatch.setattr(
+            step02, "tsv2glmfit", lambda *a, **kw: calls.append((a, kw))
+        )
+        monkeypatch.setattr(
+            step02, "run_command",
+            lambda cmd, desc: SimpleNamespace(exit_code=0, stderr="", command=" ".join(cmd)),
+        )
+
+        def fake_get(**kw):
+            if kw.get("return_type") == "id":
+                return ["01"]
+            return [f"/x/sub-{kw['subject']}_model-MRTM1_kinpar.tsv"]
+
+        context = SimpleNamespace(
+            spaces=["ROI"], fsgd=None, fsgd_file=None, sessions=["baseline"],
+            tracer="MC1", model="MRTM1", meas="BPND", paired=False,
+            layout=SimpleNamespace(get=fake_get),
+        )
+        args = SimpleNamespace(participant_label=None, cmc=None)
+        step02.run_group_analyze(context, args, tmp_path / "work")
+        assert len(calls) == 1
+        assert calls[0][1] == {"paired": False, "value_column": "BPND"}
+
+
 # ---------------------------------------------------------------------------
 # Surface input format auto-detection (GIFTI preferred, NIfTI fallback)
 # ---------------------------------------------------------------------------

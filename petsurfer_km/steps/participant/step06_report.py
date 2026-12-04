@@ -24,7 +24,16 @@ from pathlib import Path
 from petsurfer_km import __version__
 from petsurfer_km.gifti import FUNC_GII_EXT
 from petsurfer_km.inputs import InputGroup
-from petsurfer_km.methods import KM_METHOD_ORDER, MODEL_LABELS, MEAS_LABELS, HEMI_BIDS, MAP_FILES
+from petsurfer_km.methods import (
+    KM_METHOD_ORDER,
+    MODEL_LABELS,
+    MEAS_LABELS,
+    HEMI_BIDS,
+    MAP_FILES,
+    ROI_TSV_HEADERS,
+)
+from petsurfer_km.regions import collapse_region_shortcuts
+from petsurfer_km.roi_table import read_roi_table
 from petsurfer_km.report_helpers import (
     ensure_sourcedata,
     fetch_mni_template,
@@ -208,17 +217,16 @@ def run_report(
     # Build ROI tables
     roi_sections: list[str] = []
     for method in methods_run:
-        meas = MEAS_LABELS[method]
-        model = MODEL_LABELS[method]
         roi_key = f"{method}_roi_dir"
         _, roi_file = MAP_FILES[method]
         if roi_key in temps and roi_file is not None:
             roi_path = temps[roi_key] / roi_file
             if roi_path.exists():
-                table_html = _build_roi_table_html(roi_path, meas)
+                table_html = _build_roi_table_html(roi_path, method)
+                heading = _roi_heading(method)
                 roi_sections.append(
                     f'<div class="mb-4">\n'
-                    f'<h4>{model} &mdash; {meas}</h4>\n'
+                    f'<h4>{heading}</h4>\n'
                     f'{table_html}\n'
                     f'</div>'
                 )
@@ -325,45 +333,38 @@ def _build_surface_viewer_link(
 # ---------------------------------------------------------------------------
 
 
-def _build_roi_table_html(roi_path: Path, meas: str) -> str:
-    """Read a FreeSurfer .dat ROI file and return an HTML ``<table>``."""
+def _roi_heading(method: str) -> str:
+    """Heading (HTML) for a method's ROI table.
+
+    Names the measure only when it is the table's single value column
+    (e.g. ``Logan — VT``); multi-parameter tables (MRTM1, MRTM2) are headed by
+    the model name alone, since their columns are labelled individually.  The
+    measure is also dropped when it would just repeat the model name (SUVR).
+    """
+    model = MODEL_LABELS[method]
+    meas = MEAS_LABELS[method]
+    if len(ROI_TSV_HEADERS[method]) == 2 and meas != model:
+        return f"{model} &mdash; {meas}"
+    return model
+
+
+def _build_roi_table_html(roi_path: Path, method: str) -> str:
+    """Read a FreeSurfer .dat ROI file and return an HTML ``<table>``.
+
+    Columns and values come from ``read_roi_table``, the same reader used for
+    the ``_kinpar.tsv``, so the report matches the tabular output (including
+    ``BPND`` for the MRTM methods and MRTM1's recomputed ``k2-k2a``).
+    """
     try:
-        with open(roi_path) as fh:
-            lines = fh.readlines()
+        tsv_header, rows = read_roi_table(roi_path, method)
     except OSError as exc:
         logger.warning(f"Could not read {roi_path}: {exc}")
         return "<p><em>ROI data unavailable.</em></p>"
 
-    if not lines:
+    if not rows:
         return "<p><em>ROI data empty.</em></p>"
 
-    # Determine format: gamma.table.dat has a header row; vt.dat / bp.dat do not
-    first_fields = lines[0].split()
-    has_header = first_fields[0] == "frame_start" or first_fields[0] == "Frame"
-
-    rows: list[list[str]] = []
-    header: list[str] = []
-
-    if has_header:
-        # gamma.table.dat: first token is a label placeholder, rest are param names
-        header = ["Region"] + first_fields[1:]
-        for line in lines[1:]:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            parts = stripped.split()
-            if len(parts) >= 2:
-                rows.append([parts[0]] + parts[1:])
-    else:
-        # vt.dat / bp.dat: two columns (region, value)
-        header = ["Region", meas]
-        for line in lines:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            parts = stripped.split()
-            if len(parts) >= 2:
-                rows.append([parts[0], parts[-1]])
+    header = ["Region", *tsv_header[1:]]
 
     # Build HTML
     header_cells = "".join(f"<th>{escape(h)}</th>" for h in header)
@@ -443,7 +444,7 @@ def _build_summary_html(
 
     # High-binding region (MRTM2)
     if "mrtm2" in methods_run:
-        _row("High-binding region(s)", ", ".join(args.mrtm2_hb))
+        _row("High-binding region(s)", ", ".join(collapse_region_shortcuts(args.mrtm2_hb)))
         if "k2prime" in temps:
             try:
                 with open(temps["k2prime"]) as f:

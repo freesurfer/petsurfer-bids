@@ -39,25 +39,134 @@ def test_mrtm_source_header_is_stripped(tmp_path: Path) -> None:
         "Left-Cerebellum-Cortex 0.10 0.20 0.30\n"
         "Right-Cerebellum-Cortex 0.11 0.21 0.31\n"
     )
+    (tmp_path / "bp.dat").write_text(
+        "Left-Cerebellum-Cortex -0.50000\n"
+        "Right-Cerebellum-Cortex -0.47619\n"
+    )
     dest = tmp_path / "mrtm2.tsv"
     _convert_dat_to_tsv(src, dest, "mrtm2")
     lines = dest.read_text().splitlines()
-    assert lines[0] == "ROI\tk2\tk2a\tk2-k2a"
+    assert lines[0] == "ROI\tBPND\tk2\tk2a\tk2-k2a"
     assert "frame_start" not in {line.split("\t")[0] for line in lines}
     assert "# comment line" not in lines
-    assert lines[1] == "Left-Cerebellum-Cortex\t0.10\t0.20\t0.30"
-    assert lines[2] == "Right-Cerebellum-Cortex\t0.11\t0.21\t0.31"
+    assert lines[1] == "Left-Cerebellum-Cortex\t-0.50000\t0.10\t0.20\t0.30"
+    assert lines[2] == "Right-Cerebellum-Cortex\t-0.47619\t0.11\t0.21\t0.31"
 
 
 def test_frame_capitalized_header_is_stripped(tmp_path: Path) -> None:
     """The `Frame` variant (used by some FreeSurfer .dat writers) is also dropped."""
     src = tmp_path / "gamma.table.dat"
-    src.write_text("Frame k2 k2a k2-k2a\nLeft-Cerebellum-Cortex 0.1 0.2 0.3\n")
+    src.write_text("Frame R1 k2 k2a k2-k2a\nLeft-Cerebellum-Cortex 1.0 0.1 0.2 0.3\n")
+    (tmp_path / "bp.dat").write_text("Left-Cerebellum-Cortex -0.50000\n")
     dest = tmp_path / "mrtm1.tsv"
     _convert_dat_to_tsv(src, dest, "mrtm1")
     lines = dest.read_text().splitlines()
-    assert lines[0] == "ROI\tk2\tk2a\tk2-k2a"
+    assert lines[0] == "ROI\tBPND\tR1\tk2\tk2a\tk2-k2a"
     assert all(not line.startswith("Frame") for line in lines)
+
+
+def test_mrtm1_k2_minus_k2a_is_recomputed(tmp_path: Path) -> None:
+    """mri_glmfit --mrtm1 writes k2+k2a in the `k2-k2a` column; the TSV gets k2-k2a."""
+    src = tmp_path / "gamma.table.dat"
+    src.write_text(
+        "Frame                             R1 k2 k2a k2-k2a \n"
+        "Left-Cerebral-White-Matter          0.671   0.030   0.023   0.053 \n"
+        "Left-Lateral-Ventricle              0.435   0.013   0.014   0.026 \n"
+    )
+    (tmp_path / "bp.dat").write_text(
+        "Left-Cerebral-White-Matter        0.30435\n"
+        "Left-Lateral-Ventricle           -0.07143\n"
+    )
+    dest = tmp_path / "mrtm1.tsv"
+    _convert_dat_to_tsv(src, dest, "mrtm1")
+    lines = dest.read_text().splitlines()
+    assert lines[0] == "ROI\tBPND\tR1\tk2\tk2a\tk2-k2a"
+    assert lines[1] == "Left-Cerebral-White-Matter\t0.30435\t0.671\t0.030\t0.023\t0.007"
+    assert lines[2] == "Left-Lateral-Ventricle\t-0.07143\t0.435\t0.013\t0.014\t-0.001"
+
+
+def test_mrtm2_k2_minus_k2a_is_untouched(tmp_path: Path) -> None:
+    """MRTM2's `k2-k2a` is already a true difference and must pass through as-is."""
+    src = tmp_path / "gamma.table.dat"
+    src.write_text("Frame k2 k2a k2-k2a\nLeft-Cerebral-White-Matter 0.014 0.008 0.006\n")
+    (tmp_path / "bp.dat").write_text("Left-Cerebral-White-Matter 0.75000\n")
+    dest = tmp_path / "mrtm2.tsv"
+    _convert_dat_to_tsv(src, dest, "mrtm2")
+    assert dest.read_text().splitlines()[1] == "Left-Cerebral-White-Matter\t0.75000\t0.014\t0.008\t0.006"
+
+
+# --- MRTM: BPND merged in from bp.dat ------------------------------------------
+
+@pytest.mark.parametrize("method", ["mrtm1", "mrtm2"])
+def test_mrtm_bpnd_is_first_value_column(method: str) -> None:
+    """BPND (the map measure) is the first value column of the MRTM ROI tables."""
+    assert ROI_TSV_HEADERS[method][:2] == ("ROI", "BPND")
+
+
+def test_mrtm_bpnd_is_matched_by_roi_name(tmp_path: Path) -> None:
+    """bp.dat rows are matched to the gamma table by ROI name, not by position."""
+    src = tmp_path / "gamma.table.dat"
+    src.write_text(
+        "frame_start k2 k2a k2-k2a\n"
+        "Left-Putamen 0.30 0.10 0.20\n"
+        "Right-Putamen 0.40 0.10 0.30\n"
+    )
+    # reversed order, plus a ROI that is not in the gamma table
+    (tmp_path / "bp.dat").write_text(
+        "Right-Putamen 3.00000\n"
+        "Unrelated-ROI 9.00000\n"
+        "Left-Putamen 2.00000\n"
+    )
+    dest = tmp_path / "mrtm2.tsv"
+    _convert_dat_to_tsv(src, dest, "mrtm2")
+    lines = dest.read_text().splitlines()
+    assert lines[1] == "Left-Putamen\t2.00000\t0.30\t0.10\t0.20"
+    assert lines[2] == "Right-Putamen\t3.00000\t0.40\t0.10\t0.30"
+    assert len(lines) == 3
+
+
+def test_mrtm_roi_missing_from_bp_gets_na(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A ROI absent from bp.dat is reported as n/a, with a warning naming it."""
+    src = tmp_path / "gamma.table.dat"
+    src.write_text(
+        "frame_start k2 k2a k2-k2a\n"
+        "Left-Putamen 0.30 0.10 0.20\n"
+        "Right-Putamen 0.40 0.10 0.30\n"
+    )
+    (tmp_path / "bp.dat").write_text("Left-Putamen 2.00000\n")
+    dest = tmp_path / "mrtm2.tsv"
+    with caplog.at_level(logging.WARNING, logger="petsurfer_km"):
+        _convert_dat_to_tsv(src, dest, "mrtm2")
+    lines = dest.read_text().splitlines()
+    assert lines[1] == "Left-Putamen\t2.00000\t0.30\t0.10\t0.20"
+    assert lines[2] == "Right-Putamen\tn/a\t0.40\t0.10\t0.30"
+    assert "Right-Putamen" in caplog.text and "Left-Putamen" not in caplog.text.split("reporting")[-1]
+
+
+@pytest.mark.parametrize("method", ["mrtm1", "mrtm2"])
+def test_mrtm_missing_bp_file_gives_na_column(tmp_path: Path, caplog: pytest.LogCaptureFixture, method: str) -> None:
+    """Without bp.dat the table is still written, BPND is n/a, and a warning is logged."""
+    values = "1.0 0.1 0.2 0.3" if method == "mrtm1" else "0.1 0.2 0.3"
+    src = tmp_path / "gamma.table.dat"
+    src.write_text(f"Left-Putamen {values}\n")
+    dest = tmp_path / "out.tsv"
+    with caplog.at_level(logging.WARNING, logger="petsurfer_km"):
+        _convert_dat_to_tsv(src, dest, method)
+    lines = dest.read_text().splitlines()
+    assert lines[0] == "\t".join(ROI_TSV_HEADERS[method])
+    assert lines[1].split("\t")[:2] == ["Left-Putamen", "n/a"]
+    assert len(lines[1].split("\t")) == len(ROI_TSV_HEADERS[method])
+    assert "BPND table not found" in caplog.text
+
+
+def test_non_mrtm_method_ignores_bp_file(tmp_path: Path) -> None:
+    """A stray bp.dat next to a non-MRTM table is not merged in."""
+    src = tmp_path / "vt.dat"
+    src.write_text("Left-Putamen 1.23\n")
+    (tmp_path / "bp.dat").write_text("Left-Putamen 2.00000\n")
+    dest = tmp_path / "logan.tsv"
+    _convert_dat_to_tsv(src, dest, "logan")
+    assert dest.read_text().splitlines() == ["ROI\tVT", "Left-Putamen\t1.23"]
 
 
 def test_logan_two_column_data_preserved(tmp_path: Path) -> None:
