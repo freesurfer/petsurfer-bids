@@ -52,12 +52,37 @@ def test_mrtm_source_header_is_stripped(tmp_path: Path) -> None:
 def test_frame_capitalized_header_is_stripped(tmp_path: Path) -> None:
     """The `Frame` variant (used by some FreeSurfer .dat writers) is also dropped."""
     src = tmp_path / "gamma.table.dat"
-    src.write_text("Frame k2 k2a k2-k2a\nLeft-Cerebellum-Cortex 0.1 0.2 0.3\n")
+    src.write_text("Frame R1 k2 k2a k2-k2a\nLeft-Cerebellum-Cortex 1.0 0.1 0.2 0.3\n")
     dest = tmp_path / "mrtm1.tsv"
     _convert_dat_to_tsv(src, dest, "mrtm1")
     lines = dest.read_text().splitlines()
-    assert lines[0] == "ROI\tk2\tk2a\tk2-k2a"
+    assert lines[0] == "ROI\tR1\tk2\tk2a\tk2-k2a"
     assert all(not line.startswith("Frame") for line in lines)
+
+
+def test_mrtm1_k2_minus_k2a_is_recomputed(tmp_path: Path) -> None:
+    """mri_glmfit --mrtm1 writes k2+k2a in the `k2-k2a` column; the TSV gets k2-k2a."""
+    src = tmp_path / "gamma.table.dat"
+    src.write_text(
+        "Frame                             R1 k2 k2a k2-k2a \n"
+        "Left-Cerebral-White-Matter          0.671   0.030   0.023   0.053 \n"
+        "Left-Lateral-Ventricle              0.435   0.013   0.014   0.026 \n"
+    )
+    dest = tmp_path / "mrtm1.tsv"
+    _convert_dat_to_tsv(src, dest, "mrtm1")
+    lines = dest.read_text().splitlines()
+    assert lines[0] == "ROI\tR1\tk2\tk2a\tk2-k2a"
+    assert lines[1] == "Left-Cerebral-White-Matter\t0.671\t0.030\t0.023\t0.007"
+    assert lines[2] == "Left-Lateral-Ventricle\t0.435\t0.013\t0.014\t-0.001"
+
+
+def test_mrtm2_k2_minus_k2a_is_untouched(tmp_path: Path) -> None:
+    """MRTM2's `k2-k2a` is already a true difference and must pass through as-is."""
+    src = tmp_path / "gamma.table.dat"
+    src.write_text("Frame k2 k2a k2-k2a\nLeft-Cerebral-White-Matter 0.014 0.008 0.006\n")
+    dest = tmp_path / "mrtm2.tsv"
+    _convert_dat_to_tsv(src, dest, "mrtm2")
+    assert dest.read_text().splitlines()[1] == "Left-Cerebral-White-Matter\t0.014\t0.008\t0.006"
 
 
 def test_logan_two_column_data_preserved(tmp_path: Path) -> None:

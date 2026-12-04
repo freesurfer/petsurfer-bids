@@ -20,7 +20,15 @@ from pathlib import Path
 from petsurfer_km import __version__
 from petsurfer_km.gifti import FUNC_GII_EXT, nifti_to_func_gii, surface_sidecar_fields
 from petsurfer_km.inputs import InputGroup
-from petsurfer_km.methods import MAP_FILES, MODEL_LABELS, MEAS_LABELS, HEMI_BIDS, ROI_TSV_HEADERS
+from petsurfer_km.methods import (
+    MAP_FILES,
+    MODEL_LABELS,
+    MEAS_LABELS,
+    HEMI_BIDS,
+    MRTM1_K2_MINUS_K2A_QUIRK,
+    ROI_TSV_HEADERS,
+    fix_k2_minus_k2a,
+)
 
 logger = logging.getLogger("petsurfer_km")
 
@@ -294,7 +302,8 @@ def _convert_dat_to_tsv(src: Path, dest: Path, method: str) -> None:
     Writes the per-method header row (``ROI`` plus parameter columns), normalizes
     whitespace to tab separation, and drops comment lines (starting with ``#``),
     blank lines, and any pre-existing FreeSurfer header row (``frame_start``/``Frame``)
-    from the ``.dat`` source.
+    from the ``.dat`` source.  For MRTM1 the ``k2-k2a`` column is recomputed as
+    ``k2 - k2a`` (mri_glmfit writes ``k2 + k2a`` there; see ``fix_k2_minus_k2a``).
     """
     if not src.exists():
         logger.warning(f"Expected output not found, skipping: {src}")
@@ -314,6 +323,8 @@ def _convert_dat_to_tsv(src: Path, dest: Path, method: str) -> None:
             fields = stripped.split()
             if fields[0] in ("frame_start", "Frame"):
                 continue  # drop FreeSurfer source header (gamma.table.dat)
+            if method in MRTM1_K2_MINUS_K2A_QUIRK and len(fields) == len(header):
+                fields = fix_k2_minus_k2a(fields, header)
             f.write("\t".join(fields) + "\n")
 
     logger.info(f"  {dest.name}")

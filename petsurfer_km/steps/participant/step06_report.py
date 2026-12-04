@@ -24,7 +24,15 @@ from pathlib import Path
 from petsurfer_km import __version__
 from petsurfer_km.gifti import FUNC_GII_EXT
 from petsurfer_km.inputs import InputGroup
-from petsurfer_km.methods import KM_METHOD_ORDER, MODEL_LABELS, MEAS_LABELS, HEMI_BIDS, MAP_FILES
+from petsurfer_km.methods import (
+    KM_METHOD_ORDER,
+    MODEL_LABELS,
+    MEAS_LABELS,
+    HEMI_BIDS,
+    MAP_FILES,
+    MRTM1_K2_MINUS_K2A_QUIRK,
+    fix_k2_minus_k2a,
+)
 from petsurfer_km.report_helpers import (
     ensure_sourcedata,
     fetch_mni_template,
@@ -215,7 +223,7 @@ def run_report(
         if roi_key in temps and roi_file is not None:
             roi_path = temps[roi_key] / roi_file
             if roi_path.exists():
-                table_html = _build_roi_table_html(roi_path, meas)
+                table_html = _build_roi_table_html(roi_path, meas, method)
                 roi_sections.append(
                     f'<div class="mb-4">\n'
                     f'<h4>{model} &mdash; {meas}</h4>\n'
@@ -325,8 +333,13 @@ def _build_surface_viewer_link(
 # ---------------------------------------------------------------------------
 
 
-def _build_roi_table_html(roi_path: Path, meas: str) -> str:
-    """Read a FreeSurfer .dat ROI file and return an HTML ``<table>``."""
+def _build_roi_table_html(roi_path: Path, meas: str, method: str | None = None) -> str:
+    """Read a FreeSurfer .dat ROI file and return an HTML ``<table>``.
+
+    For MRTM1 the ``k2-k2a`` column is recomputed as ``k2 - k2a`` to match the
+    ``_kinpar.tsv`` (mri_glmfit writes ``k2 + k2a`` there; see
+    ``MRTM1_K2_MINUS_K2A_QUIRK`` in ``petsurfer_km.methods``).
+    """
     try:
         with open(roi_path) as fh:
             lines = fh.readlines()
@@ -353,6 +366,8 @@ def _build_roi_table_html(roi_path: Path, meas: str) -> str:
                 continue
             parts = stripped.split()
             if len(parts) >= 2:
+                if method in MRTM1_K2_MINUS_K2A_QUIRK and len(parts) == len(header):
+                    parts = fix_k2_minus_k2a(parts, header)
                 rows.append([parts[0]] + parts[1:])
     else:
         # vt.dat / bp.dat: two columns (region, value)
