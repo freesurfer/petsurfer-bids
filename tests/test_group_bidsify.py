@@ -15,11 +15,12 @@ from types import SimpleNamespace
 import pytest
 
 from petsurfer_km.bidsfsgd import BIDS_FSGD
-from petsurfer_km.methods import ROI_TSV_HEADERS
+from petsurfer_km.methods import KM_METHOD_ORDER, MEAS_LABELS, MODEL_LABELS
 from petsurfer_km.steps.group.step01_setup import GroupContext
 from petsurfer_km.steps.group.step03_bidsify import (
     ATLAS_LABEL,
     _build_kinpar_sidecar,
+    _bidsify_roi,
     _build_mimap_sidecar,
     _convert_gamma_table_to_tsv,
     _discover_contrasts_map,
@@ -44,7 +45,6 @@ def _make_ctx(
     km_method: str = "ma1",
     spaces: list[str] | None = None,
 ) -> GroupContext:
-    from petsurfer_km.methods import MEAS_LABELS, MODEL_LABELS
     return GroupContext(
         layout=None,
         spaces=spaces or ["fsaverage-lh", "fsaverage-rh", "mni", "ROI"],
@@ -179,7 +179,7 @@ def test_convert_gamma_table_to_tsv_osgm(tmp_path: Path) -> None:
         "Left-Lateral-Ventricle              1.932\n"
     )
     dest = tmp_path / "out.tsv"
-    _convert_gamma_table_to_tsv(src, dest, "ma1", "osgm")
+    _convert_gamma_table_to_tsv(src, dest, "VT", "osgm")
     lines = dest.read_text().splitlines()
     assert lines[0] == "ROI\tVT"
     assert lines[1] == "Left-Cerebral-White-Matter\t2.540"
@@ -194,7 +194,7 @@ def test_convert_gamma_table_to_tsv_picks_contrast_column(tmp_path: Path) -> Non
         "Left-Thalamus                     0.004  -2.775  0.083\n"
     )
     dest = tmp_path / "out.tsv"
-    _convert_gamma_table_to_tsv(src, dest, "ma1", "sex-x-age")
+    _convert_gamma_table_to_tsv(src, dest, "VT", "sex-x-age")
     lines = dest.read_text().splitlines()
     assert lines[0] == "ROI\tVT"
     assert lines[1] == "Left-Thalamus\t0.083"
@@ -204,7 +204,7 @@ def test_convert_gamma_table_to_tsv_patlak_header(tmp_path: Path) -> None:
     src = tmp_path / "gamma.table.dat"
     src.write_text("Subject                           osgm\nLeft-Thalamus 1.5\n")
     dest = tmp_path / "out.tsv"
-    _convert_gamma_table_to_tsv(src, dest, "patlak", "osgm")
+    _convert_gamma_table_to_tsv(src, dest, "Ki", "osgm")
     assert dest.read_text().splitlines()[0] == "ROI\tKi"
 
 
@@ -213,7 +213,7 @@ def test_convert_gamma_table_missing_source_warns(
 ) -> None:
     dest = tmp_path / "out.tsv"
     with caplog.at_level(logging.WARNING):
-        _convert_gamma_table_to_tsv(tmp_path / "missing.dat", dest, "ma1", "osgm")
+        _convert_gamma_table_to_tsv(tmp_path / "missing.dat", dest, "VT", "osgm")
     assert not dest.exists()
     assert any("not found" in rec.message for rec in caplog.records)
 
@@ -225,7 +225,7 @@ def test_convert_gamma_table_contrast_not_in_header_warns(
     src.write_text("Subject                           osgm\nLeft-Thalamus 1.5\n")
     dest = tmp_path / "out.tsv"
     with caplog.at_level(logging.WARNING):
-        _convert_gamma_table_to_tsv(src, dest, "ma1", "missing-contrast")
+        _convert_gamma_table_to_tsv(src, dest, "VT", "missing-contrast")
     assert not dest.exists()
     assert any("not in" in rec.message for rec in caplog.records)
 
@@ -291,6 +291,36 @@ def test_kinpar_sidecar_no_smoothing() -> None:
     sc = _build_kinpar_sidecar(ctx, "osgm")
     assert sc["ContrastName"] == "osgm"
     assert "SmoothingFWHM" not in sc
+
+
+@pytest.mark.parametrize("km_method", KM_METHOD_ORDER)
+def test_roi_kinpar_labelled_by_measure(tmp_path: Path, km_method: str) -> None:
+    """Group ROI kinpar TSV + sidecar name the measure analyzed (BPND for MRTM1/MRTM2)."""
+    meas = MEAS_LABELS[km_method]
+    model = MODEL_LABELS[km_method]
+    workdir = tmp_path / "work"
+    (workdir / "glm.ROI").mkdir(parents=True)
+    (workdir / "glm.ROI" / "gamma.table.dat").write_text(
+        "Subject                           osgm\nLeft-Thalamus 1.5\n"
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    ctx = _make_ctx(km_method=km_method, spaces=["ROI"])
+    mappings: list[tuple[str, str]] = []
+    _bidsify_roi(workdir, out, ctx, mappings)
+
+    name = f"atlas-{ATLAS_LABEL}_desc-osgm_model-{model}_kinpar"
+    assert (out / f"{name}.tsv").read_text().splitlines() == [f"ROI\t{meas}", "Left-Thalamus\t1.5"]
+    desc = json.loads((out / f"{name}.json").read_text())["Description"]
+    assert desc.startswith(f"Per-ROI {meas} contrast estimate")
+    assert model in desc
+
+
+def test_mrtm_roi_kinpar_is_bpnd() -> None:
+    """MRTM1/MRTM2 group ROI results are BPND, matching the map spaces."""
+    for km_method in ("mrtm1", "mrtm2"):
+        assert _make_ctx(km_method=km_method).meas == "BPND"
+        assert "Per-ROI BPND" in _build_kinpar_sidecar(_make_ctx(km_method=km_method), "osgm")["Description"]
 
 
 # ---------------------------------------------------------------------------
