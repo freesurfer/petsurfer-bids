@@ -204,6 +204,8 @@ and [imgratio](https://www.turkupetcentre.net/petanalysis/tpcclib/doc/imgratio.h
 
 For MRTM2 modelling, a comma separated list of high-binding regions can be
 specified using the `--mrtm2-hb` flag (default: `Left-Putamen,Right-Putamen`).
+The shortcut `ctx` stands for all of cortex, i.e. every `ctx-lh-*` and `ctx-rh-*`
+region (`--mrtm2-hb ctx`); it can be combined with other region names.
 For both the `--ref-roi` and `--mrtm2-hb` flags, the region names provided should
 correspond to column heading names in the `*_tacs.tsv` outputs from PETPrep.
 

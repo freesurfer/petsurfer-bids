@@ -26,7 +26,7 @@ from pathlib import Path
 import petsurfer_km
 from petsurfer_km import __version__
 from petsurfer_km.gifti import FUNC_GII_EXT, nifti_to_func_gii, surface_sidecar_fields
-from petsurfer_km.methods import HEMI_BIDS, ROI_TSV_HEADERS
+from petsurfer_km.methods import HEMI_BIDS
 from petsurfer_km.steps.group.step01_setup import GroupContext
 
 logger = logging.getLogger("petsurfer_km")
@@ -209,7 +209,7 @@ def _bidsify_roi(
         _convert_gamma_table_to_tsv(
             glmdir / "gamma.table.dat",
             output_dir / f"{name}.tsv",
-            context.km_method,
+            context.meas,
             contrast,
         )
         _write_json(
@@ -228,9 +228,13 @@ def _bidsify_roi(
 # ---------------------------------------------------------------------------
 
 def _convert_gamma_table_to_tsv(
-    src: Path, dest: Path, method: str, contrast: str
+    src: Path, dest: Path, meas: str, contrast: str
 ) -> None:
-    """Extract one contrast's column from ``gamma.table.dat`` into a BIDS TSV."""
+    """Extract one contrast's column from ``gamma.table.dat`` into a BIDS TSV.
+
+    The value column is labelled *meas*, the measure the group ROI analysis was
+    run on (e.g. ``VT``, or ``BPND`` for MRTM1/MRTM2).
+    """
     if not src.exists():
         logger.warning(f"Expected output not found, skipping: {src}")
         return
@@ -245,10 +249,8 @@ def _convert_gamma_table_to_tsv(
         logger.warning(f"Contrast '{contrast}' not in {src.name} header")
         return
 
-    value_label = ROI_TSV_HEADERS[method][1]
-
     with open(dest, "w") as f:
-        f.write(f"ROI\t{value_label}\n")
+        f.write(f"ROI\t{meas}\n")
         for line in lines[1:]:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
@@ -286,7 +288,7 @@ def _build_kinpar_sidecar(context: GroupContext, contrast: str) -> dict:
         "SoftwareVersion": __version__,
         "ContrastName": contrast,
         "Description": (
-            f"Per-ROI {ROI_TSV_HEADERS[context.km_method][1]} contrast estimate "
+            f"Per-ROI {context.meas} contrast estimate "
             f"({contrast} contrast) kinetic parameters from {context.model} model"
         ),
     }
